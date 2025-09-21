@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>99 Nights in the Forest</title>
+<style>
+body { margin:0; overflow:hidden; background:#000; font-family:Arial; }
+canvas { display:block; }
+#hud { position:absolute; top:10px; left:10px; color:white; background:rgba(0,0,0,0.4); padding:5px 10px; border-radius:5px; z-index:1; }
+#inventory { position:absolute; bottom:20px; left:50%; transform:translateX(-50%); display:flex; gap:5px; background:rgba(0,0,0,0.5); padding:10px; border-radius:5px; color:white; z-index:1; }
+.slot { width:60px; height:60px; border:2px solid white; display:flex; align-items:center; justify-content:center; font-size:12px; text-align:center; }
+.selected { border-color:yellow; }
+#toolUI { position:absolute; left:20px; bottom:100px; width:120px; height:120px; background:rgba(0,0,0,0.5); border-radius:10px; display:flex; align-items:center; justify-content:center; z-index:1; transform:rotate(-20deg); }
+</style>
+</head>
+<body>
+<div id="hud">HP: <span id="hp">100</span> | Night: <span id="night">1</span></div>
+<div id="inventory"></div>
+<div id="toolUI">Axe</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+<script>
+// ======= Scene & Renderer =======
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 500);
+camera.position.set(0,1.8,10);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// Lighting
+const sun = new THREE.DirectionalLight(0xffffff,2);
+sun.position.set(50,100,50);
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0x404040,1));
+
+// ======= Terrain =======
+const terrain = new THREE.Mesh(
+  new THREE.PlaneGeometry(200,200),
+  new THREE.MeshLambertMaterial({color:0x228B22})
+);
+terrain.rotation.x=-Math.PI/2;
+scene.add(terrain);
+
+// ======= Player =======
+const player = {
+  hp:100,
+  inventory:["Old Axe","Old Sack"],
+  current:0,
+  speed:0.2,
+  position: camera.position
+};
+
+const inventoryDiv = document.getElementById('inventory');
+function updateInventory(){
+  inventoryDiv.innerHTML='';
+  player.inventory.forEach((item,i)=>{
+    const slot = document.createElement('div');
+    slot.classList.add('slot');
+    if(i===player.current) slot.classList.add('selected');
+    slot.innerText=item;
+    inventoryDiv.appendChild(slot);
+  });
+}
+updateInventory();
+
+document.addEventListener('keydown',e=>{
+  if(e.key==='1') player.current=0;
+  if(e.key==='2') player.current=1;
+  document.getElementById('toolUI').innerText=player.inventory[player.current];
+  updateInventory();
+});
+
+// ======= Mouse Camera =======
+let isMouseLocked=false;
+document.addEventListener('click',()=>{
+  if(!isMouseLocked){ renderer.domElement.requestPointerLock(); isMouseLocked=true; }
+});
+document.addEventListener('mousemove',e=>{
+  if(isMouseLocked){
+    camera.rotation.y -= e.movementX * 0.002;
+    camera.rotation.x -= e.movementY * 0.002;
+    camera.rotation.x=Math.max(Math.min(camera.rotation.x,Math.PI/2),-Math.PI/2);
+  }
+});
+
+// ======= Movement =======
+let move={forward:false,backward:false,left:false,right:false};
+document.addEventListener('keydown',e=>{
+  if(e.code==='KeyW') move.forward=true;
+  if(e.code==='KeyS') move.backward=true;
+  if(e.code==='KeyA') move.left=true;
+  if(e.code==='KeyD') move.right=true;
+});
+document.addEventListener('keyup',e=>{
+  if(e.code==='KeyW') move.forward=false;
+  if(e.code==='KeyS') move.backward=false;
+  if(e.code==='KeyA') move.left=false;
+  if(e.code==='KeyD') move.right=false;
+});
+
+// ======= Trees & Rocks =======
+function addTree(x,z){
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.5,4,6), new THREE.MeshLambertMaterial({color:0x8B4513}));
+  trunk.position.set(x,2,z); scene.add(trunk);
+  const leaves=new THREE.Mesh(new THREE.ConeGeometry(2,3,8), new THREE.MeshLambertMaterial({color:0x006400}));
+  leaves.position.set(x,5.5,z); scene.add(leaves);
+}
+for(let i=0;i<25;i++){ addTree((Math.random()-0.5)*50,(Math.random()-0.5)*50); }
+
+// ======= Campfire =======
+let campfireRadius=10;
+const campfire = new THREE.Mesh(
+  new THREE.CylinderGeometry(2,2,0.5,16),
+  new THREE.MeshLambertMaterial({color:0x654321})
+);
+campfire.position.set(0,0.25,15);
+scene.add(campfire);
+
+const flame = new THREE.Mesh(
+  new THREE.ConeGeometry(2,4,16),
+  new THREE.MeshLambertMaterial({color:0xff4500})
+);
+flame.position.set(0,2,15);
+scene.add(flame);
+let fireOn=true;
+
+document.addEventListener('click',()=>{
+  if(player.position.distanceTo(campfire.position)<3){ fireOn=!fireOn; flame.visible=fireOn; }
+});
+
+// ======= Enemies =======
+class Enemy{
+  constructor(type,pos){
+    this.type=type;
+    this.mesh=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),
+      new THREE.MeshLambertMaterial({color:type==='wolf'?0x808080:type==='alpha'?0x505050:0x8B0000}));
+    this.mesh.position.copy(pos);
+    scene.add(this.mesh);
+    this.hp=type==='wolf'?50:type==='alpha'?100:200;
+    this.speed=type==='wolf'?0.05:type==='alpha'?0.03:0.02;
+  }
+  moveTowards(target){ 
+    const dir=new THREE.Vector3().subVectors(target,this.mesh.position).normalize();
+    this.mesh.position.add(dir.multiplyScalar(this.speed));
+  }
+}
+const enemies=[
+  new Enemy('wolf',new THREE.Vector3(10,0,20)),
+  new Enemy('alpha',new THREE.Vector3(20,0,25)),
+  new Enemy('bear',new THREE.Vector3(30,0,30))
+];
+
+// ======= HUD =======
+const hpDisplay=document.getElementById('hp');
+const nightDisplay=document.getElementById('night');
+let night=1;
+
+// ======= Animation Loop =======
+function animate(){
+  requestAnimationFrame(animate);
+  // Movement
+  const forward=new THREE.Vector3(Math.sin(camera.rotation.y),0,Math.cos(camera.rotation.y));
+  const right=new THREE.Vector3(Math.sin(camera.rotation.y+Math.PI/2),0,Math.cos(camera.rotation.y+Math.PI/2));
+  if(move.forward) camera.position.add(forward.clone().multiplyScalar(player.speed));
+  if(move.backward) camera.position.add(forward.clone().multiplyScalar(-player.speed));
+  if(move.left) camera.position.add(right.clone().multiplyScalar(-player.speed));
+  if(move.right) camera.position.add(right.clone().multiplyScalar(player.speed));
+
+  player.position.copy(camera.position);
+
+  // Enemies follow player
+  enemies.forEach(e=>{
+    const dist=player.position.distanceTo(e.mesh.position);
+    if(dist>campfireRadius) e.moveTowards(player.position);
+    if(dist<1) player.hp-=0.1;
+  });
+
+  hpDisplay.innerText=Math.max(0,Math.floor(player.hp));
+  nightDisplay.innerText=night;
+
+  renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
